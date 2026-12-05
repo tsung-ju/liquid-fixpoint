@@ -4,6 +4,7 @@ module ParserTests (tests) where
 
 import Language.Fixpoint.Types (Sort(..), showpp, showFix, toHornSMT)
 import qualified Language.Fixpoint.Horn.Parse as Horn
+import Control.Monad (forM_)
 import Language.Fixpoint.Parse
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -35,6 +36,7 @@ sortslist = sort
           | sort `;` sortslist
 
 funcSort = '(' int `,` sorts ')'
+         | '(' '[' indices ']' `,` sorts ')'
 
      e.g.(func(1, [int; @(0)]))
 
@@ -65,6 +67,13 @@ testSortP =
         let t = FFunc (FVar 0) (FAbs 0 (FVar 0))
         doParse' sortP "test" (showFix t) @?= t
         doParse' Horn.sortP "test" (show (toHornSMT t)) @?= t
+
+    , testCase "sort binders round trip in Fixpoint and Horn queries" $
+        forM_ [ FAbs 1 (FVar 0), FAbs 1 (FVar 1)
+              , FAbs 2 (FAbs 0 (FFunc (FVar 2) (FVar 0)))
+              , FAbs (-1) (FFunc (FVar (-1)) (FVar 0)) ] $ \t -> do
+          doParse' sortP "test" (showFix t) @?= t
+          doParse' Horn.sortP "test" (show (toHornSMT t)) @?= t
 
     , testCase "FApp FInt" $
         show (doParse' sortP "test" "[int]") @?=

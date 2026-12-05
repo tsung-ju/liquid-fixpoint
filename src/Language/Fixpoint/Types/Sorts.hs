@@ -62,7 +62,7 @@ module Language.Fixpoint.Types.Sorts (
   , sortSubst
   , SortSubst
   , functionSort
-  , mkFFunc
+  , mkFFunc, mkFFuncWithBinders
   , bkFFunc
   , bkAbs
   , bkAbsFun
@@ -502,14 +502,15 @@ isChar _       = False
 {-@ FFunc :: Nat -> ListNE Sort -> Sort @-}
 
 mkFFunc :: Int -> [Sort] -> Sort
-mkFFunc i ss     = go [0..i-1] ss
-  where
-    go [] [s]    = s
-    go [] (s:ss) = FFunc s $ go [] ss
-    go (i:is) ss = FAbs  i $ go is ss
-    go _ _       = error "cannot happen"
+mkFFunc i = mkFFuncWithBinders [0..i-1]
 
-   -- foldl' (flip FAbs) (foldl1 (flip FFunc) ss) [0..i-1]
+-- | The final sort is the result. Binder indices are ordered outermost first.
+mkFFuncWithBinders :: [Int] -> [Sort] -> Sort
+mkFFuncWithBinders vs ss = foldr FAbs (arrows ss) vs
+  where
+    arrows [s]    = s
+    arrows (s:ts) = FFunc s (arrows ts)
+    arrows []     = error "mkFFunc: expected a result sort"
 
 bkFFunc :: Sort -> Maybe (Int, [Sort])
 bkFFunc t    = (maximum (0 : as),) <$> bkFun t'
@@ -574,9 +575,11 @@ toFixSort t@(FApp _ _) = toFixFApp (unFApp t)
 toFixSort (FNatNum x)  = toFix x
 
 toFixAbsApp :: Sort -> Doc
-toFixAbsApp t = text "func" <-> parens (toFix (length vs) <+> text "," <+> toFix (ss ++ [s]))
+toFixAbsApp t = text "func" <-> parens (binders <+> text "," <+> toFix (ss ++ [s]))
   where
     (vs, ss, s) = bkAbsFun t
+    binders | vs == [0 .. length vs - 1] = toFix (length vs)
+            | otherwise                  = toFix vs
 
 toFixFApp            :: ListNE Sort -> Doc
 toFixFApp [t]        = toFixSort t

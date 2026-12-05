@@ -81,9 +81,11 @@ toHornSort t@(F.FApp _ _) = toHornFApp (F.unFApp t)
 toHornSort (F.FNatNum x)  = P.integer x
 
 toHornAbsApp :: F.Sort -> P.Doc
-toHornAbsApp t = P.parens ("func" P.<+> P.int (length vs) P.<+> toHornSMT ss P.<+> toHornSMT s)
+toHornAbsApp t = P.parens ("func" P.<+> binders P.<+> toHornSMT ss P.<+> toHornSMT s)
   where
     (vs, ss, s) = F.bkAbsFun t
+    binders | vs == [0 .. length vs - 1] = P.int (length vs)
+            | otherwise                  = toHornMany (map P.int vs)
 
 toHornFApp     :: [F.Sort] -> P.Doc
 toHornFApp [t] = toHornSMT t

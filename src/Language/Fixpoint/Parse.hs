@@ -1046,7 +1046,13 @@ varSortP  = FVar  <$> parens (fromInteger <$> integerP)
 
 -- | Parser for function sorts without the "func" keyword.
 funcSortP :: ParserV v Sort
-funcSortP = parens $ mkFFunc <$> intP <* comma <*> sortsP
+funcSortP = parens $ do
+  bind <- (mkFFunc <$> intP) <|> (mkFFuncWithBinders <$> brackets (sepBy (fromInteger <$> integerP) semi))
+  _ <- comma
+  ss <- sortsP
+  case ss of
+    [] -> fail "expected a function result sort"
+    _  -> pure (bind ss)
 
 sortsP :: ParserV v [Sort]
 sortsP = try (brackets (sepBy sortP semi))

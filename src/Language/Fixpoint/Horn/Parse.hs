@@ -317,20 +317,27 @@ matchP = do
   F.SMeasure f d xs <$> exprP
 
 sortP :: FParser F.Sort
-sortP =  (string "@" >> (F.FVar <$> parens fIntP))
+sortP =  (string "@" >> (F.FVar <$> parens indexP))
      <|> (reserved "Int"  >> return F.FInt)
      <|> (reserved "Real" >> return F.FReal)
      <|> (reserved "Frac" >> return F.FFrac)
      <|> (reserved "num" >> return  F.FNum)
      <|> (F.fAppTC <$> fTyConP <*> pure [])
      <|> (F.FObj . F.symbol <$> lowerIdP)
-     <|> try (parens (reserved "func" >> (mkFunc <$> fIntP <*> sMany sortP <*> sortP)))
+     <|> try (parens (reserved "func" >> funcP))
      <|> try (parens (reserved "list" >> (mkList <$> sortP)))
      <|> parens (F.fAppTC <$> fTyConP <*> many sortP)
      <|> (F.FNatNum <$> natural)
 
-mkFunc :: Int -> [F.Sort] -> F.Sort -> F.Sort
-mkFunc n ss s = F.mkFFunc n (ss ++ [s])
+indexP :: FParser Int
+indexP = fromInteger <$> lexeme (L.signed (pure ()) FP.naturalR)
+
+funcP :: FParser F.Sort
+funcP = do
+  bind <- (F.mkFFunc <$> fIntP) <|> (F.mkFFuncWithBinders <$> sMany indexP)
+  ss <- sMany sortP
+  s <- sortP
+  pure (bind (ss ++ [s]))
 
 mkList :: F.Sort -> F.Sort
 mkList s = F.fAppTC F.listFTyCon [s]
