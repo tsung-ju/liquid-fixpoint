@@ -93,6 +93,7 @@ module Language.Fixpoint.Types.Refinements (
   , eCst
   , exprKVars
   , exprSymbolsSet
+  , traverseExprSorts, exprSortNames, freeExprSortNames
   , splitEApp
   , splitEAppThroughECst
   , splitPAnd
@@ -119,6 +120,7 @@ module Language.Fixpoint.Types.Refinements (
 
 import           Prelude hiding ((<>))
 import           Data.Bifunctor (first, second)
+import           Data.Functor.Const (Const(..))
 import qualified Data.Store as S
 import           Data.Generics             (Data, gmapT, mkT, extT)
 import           Data.Typeable             (Typeable)
@@ -450,6 +452,7 @@ exprSymbolsSet = go
     go (EIte p e1 e2)     = gos [p, e1, e2]
     go (ECst e _)         = go e
     go (ETApp e _)        = go e
+    go (ETAbs e _)        = go e
     go (PAnd ps)          = gos ps
     go (POr ps)           = gos ps
     go (PNot p)           = go p
@@ -460,6 +463,48 @@ exprSymbolsSet = go
     go (PAll xts p)       = go p `HashSet.difference` HashSet.fromList (fst <$> xts)
     go (PExist xts p)     = go p `HashSet.difference` HashSet.fromList (fst <$> xts)
     go _                  = HashSet.empty
+
+-- Visit the sorts on one expression node and delegate its children to recur.
+-- Collection and substitution must agree about every place a sort can occur.
+traverseExprSorts :: Applicative f
+                  => (Sort -> f Sort) -> (ExprBV b v -> f (ExprBV b v))
+                  -> ExprBV b v -> f (ExprBV b v)
+traverseExprSorts sort recur e = case e of
+  ECon (L c t) -> ECon . L c <$> sort t
+  ECon _         -> pure e
+  EVar _         -> pure e
+  ESym _         -> pure e
+  EApp f x       -> EApp <$> recur f <*> recur x
+  ENeg x         -> ENeg <$> recur x
+  EBin op x y    -> EBin op <$> recur x <*> recur y
+  ELet b x y     -> ELet b <$> recur x <*> recur y
+  EIte p x y     -> EIte <$> recur p <*> recur x <*> recur y
+  ECst x t       -> ECst <$> recur x <*> sort t
+  ELam b x       -> ELam <$> traverse sort b <*> recur x
+  ETApp x t      -> ETApp <$> recur x <*> sort t
+  ETAbs x b      -> (`ETAbs` b) <$> recur x
+  ECoerc s t x   -> ECoerc <$> sort s <*> sort t <*> recur x
+  PAnd ps        -> PAnd <$> traverse recur ps
+  POr ps         -> POr <$> traverse recur ps
+  PNot x         -> PNot <$> recur x
+  PImp x y       -> PImp <$> recur x <*> recur y
+  PIff x y       -> PIff <$> recur x <*> recur y
+  PAtom op x y   -> PAtom op <$> recur x <*> recur y
+  PAll bs x      -> PAll <$> traverse (traverse sort) bs <*> recur x
+  PExist bs x    -> PExist <$> traverse (traverse sort) bs <*> recur x
+  -- Keys belong to the KVar declaration. Only ranges are in the use-site scope.
+  PKVar k ts (KSu su) -> PKVar k <$> traverse sort ts <*> (KSu <$> traverse (traverse recur) su)
+
+exprSortNames :: ExprBV b v -> HashSet Symbol
+exprSortNames = getConst . go
+  where go = traverseExprSorts (Const . sortSymbols) go
+
+-- ETAbs binds a sort name; the term variables in its body stay in scope.
+freeExprSortNames :: Symbolic b => ExprBV b v -> HashSet Symbol
+freeExprSortNames = getConst . go
+  where
+    go (ETAbs body b) = Const (HashSet.delete (symbol b) (getConst (go body)))
+    go e = traverseExprSorts (Const . sortSymbols) go e
 
 substSortInExpr :: (Symbol -> Sort) -> Expr -> Expr
 substSortInExpr f = onEverySubexpr go

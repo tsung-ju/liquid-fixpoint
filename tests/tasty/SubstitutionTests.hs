@@ -3,6 +3,7 @@
 module SubstitutionTests (tests) where
 
 import Data.List (elemIndex)
+import qualified Data.HashMap.Strict as M
 import qualified Data.HashSet as S
 import Language.Fixpoint.Types
 import Test.Tasty
@@ -52,6 +53,35 @@ tests = testGroup "Substitution"
           b = intSymbol "a" (limit - 1)
           occupied = intSymbol "a" limit
       snd (freshInNS b (S.fromList [b, occupied])) @?= intSymbol "a" (limit + 1)
+  , testCase "type application and abstraction both expose term occurrences" $ do
+      let body = ETAbs (ETApp (EVar "x") (FObj "x")) "x" :: Expr
+      syms body @?= S.singleton "x"
+      subst1 body ("x", EVar "actual") @?= ETAbs (ETApp (EVar "actual") (FObj "x")) "x"
+  , testCase "a term image cannot lose a free sort name under a type abstraction" $ do
+      let image = ECst (EVar "v") (FObj "a")
+          body = ETAbs (EApp (ECst (EVar "x") (FObj "a")) (EVar "x")) "a" :: Expr
+      case subst1 body ("x", image) of
+        ETAbs out z -> do
+          assertBool "fresh sort name" (z /= "a")
+          out @?= EApp (ECst image (FObj z)) image
+        _ -> assertFailure "expected type abstraction"
+  , testCase "KVar ranges introduced by term substitution retain their free sorts" $ do
+      let image = ECst (EVar "v") (FObj "a")
+          body = ETAbs (PKVar "p" (M.singleton "key" (FObj "a")) mempty) "a" :: Expr
+      case subst1 body ("x", image) of
+        ETAbs (PKVar _ ts su) z -> do
+          assertBool "fresh sort name" (z /= "a")
+          M.lookup "key" ts @?= Just (FObj z)
+          M.lookup "x" (fromKVarSubst su) @?= Just image
+        _ -> assertFailure "expected KVar under a type abstraction"
+  , testCase "a fresh type binder can follow an occupied machine-sized suffix" $ do
+      let limit = toInteger (maxBound :: Int)
+          b = intSymbol "a" (limit - 1)
+          occupied = intSymbol "a" limit
+          image = ETApp (EVar "v") (FFunc (FObj b) (FObj occupied))
+          body = ETAbs (ETApp (EVar "x") (FObj b)) b :: Expr
+          fresh = intSymbol "a" (limit + 1)
+      subst1 body ("x", image) @?= ETAbs (ETApp image (FObj fresh)) fresh
   ]
 
 data Scoped = Leaf Sort | Bound Int | Abs Scoped | Fun Scoped Scoped | App Scoped Scoped

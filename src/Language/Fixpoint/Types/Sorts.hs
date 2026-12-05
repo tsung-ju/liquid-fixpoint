@@ -56,6 +56,7 @@ module Language.Fixpoint.Types.Sorts (
   , unFApp
   , unAbs
   , sortAbs
+  , freshSortVars
 
   , mkSortSubst
   , sortSubst
@@ -338,13 +339,22 @@ sortSymbols = \case
   FApp t0 t1 -> HashSet.union (sortSymbols t0) (sortSymbols t1)
   _ -> HashSet.empty
 
+-- With delete this collects free indices; with insert it also reserves binders.
+sortIndices :: (Int -> IS.IntSet -> IS.IntSet) -> Sort -> IS.IntSet
+sortIndices bind = go
+  where
+    go (FVar i)    = IS.singleton i
+    go (FAbs i t)  = bind i (go t)
+    go (FFunc t u) = go t <> go u
+    go (FApp t u)  = go t <> go u
+    go _           = IS.empty
+
 freeSortIndices :: Sort -> IS.IntSet
-freeSortIndices = \case
-  FVar i    -> IS.singleton i
-  FAbs i t  -> IS.delete i (freeSortIndices t)
-  FFunc a b -> freeSortIndices a <> freeSortIndices b
-  FApp a b  -> freeSortIndices a <> freeSortIndices b
-  _         -> IS.empty
+freeSortIndices = sortIndices IS.delete
+
+-- | Indices available for quantifying a sort without capturing existing variables.
+freshSortVars :: Sort -> [Int]
+freshSortVars t = filter (`IS.notMember` sortIndices IS.insert t) [0..]
 
 substSort :: (Symbol -> Sort) -> Sort -> Sort
 substSort f t

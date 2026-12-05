@@ -28,6 +28,7 @@ module Language.Fixpoint.Types.Substitutions (
   , Subable(..)
   , subst
   , rapierSubstExpr
+  , substExprSort
   , filterSubst
   , catSubst
   , exprSymbolsSet
@@ -40,6 +41,7 @@ module Language.Fixpoint.Types.Substitutions (
   ) where
 
 import           Data.List                 as List
+import           Data.Functor.Identity     (Identity(..))
 import           Data.Hashable             (Hashable)
 import qualified Data.HashMap.Strict       as M
 import qualified Data.HashSet              as S
@@ -48,6 +50,7 @@ import           GHC.Stack                 (HasCallStack)
 import           Language.Fixpoint.Types.Binders
 import           Language.Fixpoint.Types.PrettyPrint
 import           Language.Fixpoint.Types.Names
+import           Language.Fixpoint.Types.Sorts
 import           Language.Fixpoint.Types.Spans
 import           Language.Fixpoint.Types.Refinements
 import           Text.PrettyPrint.HughesPJ.Compat
@@ -193,9 +196,8 @@ instance (Eq v, Hashable v, Refreshable v) => Subable (ExprBV v v) where
   substr = rapierSubstExpr
 
 --- | Variable names for which we can propose variations to avoid name captures
-class Refreshable v where
-  -- | Variations of a variable name. They must contain at least a fresh name in
-  -- the contexts where @candidates@ is used.
+class Symbolic v => Refreshable v where
+  -- | Variations of a variable name, with a fresh symbol for any finite scope.
   candidates :: v -> [v]
 
 instance Refreshable Symbol where
@@ -219,7 +221,7 @@ rapierSubstExpr
   => S.HashSet v -> SubstV v -> ExprBV v v -> ExprBV v v
 rapierSubstExpr = go
   where
-    go s su e0 = case e0 of
+    go s su@(Su images) e0 = case e0 of
         EApp f e -> EApp (go s su f) (go s su e)
         ELam (x, t) e ->
           let (s', x') = freshInNS x s
@@ -236,6 +238,12 @@ rapierSubstExpr = go
         EIte p e1 e2 -> EIte (go s su p) (go s su e1) (go s su e2)
         ECst e so -> ECst (go s su e) so
         ETApp e so -> ETApp (go s su e) so
+        ETAbs e b
+          | symbol b `S.member` incoming ->
+              let z = freshSortBinder b (incoming <> exprSortNames e)
+              in ETAbs (go s su (substExprSort (symbol b) (FObj (symbol z)) e)) z
+          | otherwise -> ETAbs (go s su e) b
+          where incoming = foldMap freeExprSortNames (M.elems images)
         EVar x
           | S.member x s -> appSubst su x
           | otherwise -> error "rapierSubstExpr: variable not in scope set"
@@ -265,6 +273,31 @@ rapierSubstExpr = go
     catSubstGo su1 su2 s = catKVarSubst su1' (toListSubst su2)
       where
         su1' = mapKVarSubst (rapierSubstExpr s su2) su1
+
+-- A type abstraction in the logic shadows a type name in its body. Its
+-- binder must also stay free of names introduced by the replacement sort.
+substExprSort :: Refreshable b => Symbol -> Sort -> ExprBV b v -> ExprBV b v
+substExprSort a replacement = go
+  where
+    -- A missing type mapping denotes identity in a qualifier solution.
+    -- Compose once with existing ranges and keep declaration keys fixed.
+    go (PKVar k ts su) = PKVar k ts' (mapKVarSubst go su)
+      where
+        ranges = fmap replaceSort ts
+        ts' | replacement == FObj a = ranges
+            | otherwise = M.insertWith (\_ existing -> existing) a replacement ranges
+    go e@(ETAbs body b)
+      | a == symbol b = e
+      | symbol b `S.member` replacementNames =
+          let z = freshSortBinder b (S.insert a (bodyNames <> replacementNames))
+          in ETAbs (go (substExprSort (symbol b) (FObj (symbol z)) body)) z
+      where bodyNames = exprSortNames body
+    go e = runIdentity (traverseExprSorts (Identity . replaceSort) (Identity . go) e)
+    replaceSort = substSort (\x -> if x == a then replacement else FObj x)
+    replacementNames = sortSymbols replacement
+
+freshSortBinder :: Refreshable b => b -> S.HashSet Symbol -> b
+freshSortBinder b used = head [z | z <- candidates b, not (S.member (symbol z) used)]
 
 extendSubst :: Hashable v => SubstV v -> v -> ExprBV v v -> SubstV v
 extendSubst (Su m) x e = Su $ M.insert x e m
