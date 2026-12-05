@@ -206,10 +206,10 @@ instance Refreshable Symbol where
       splitIntSuffix sx =
         case T.breakOnEnd symSepName (symbolText sx) of
           (pfx, sfx)
-            | T.null pfx -> (sx, 0 :: Int)
+            | T.null pfx -> (sx, 0 :: Integer)
             | otherwise  -> case reads (T.unpack sfx) of
-              ((i, []) : _) -> (unSuffixSymbol sx, i + 1 :: Int)
-              _ -> (sx, 0 :: Int)
+              ((i, []) : _) -> (unSuffixSymbol sx, i + 1)
+              _ -> (sx, 0)
 
 -- | Rapier style capture-avoiding substitution
 --

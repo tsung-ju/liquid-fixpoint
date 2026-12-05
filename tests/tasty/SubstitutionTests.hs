@@ -47,6 +47,11 @@ tests = testGroup "Substitution"
       let body = ETApp (EVar "x") (FObj "x") :: Expr
       syms body @?= S.singleton "x"
       subst1 body ("x", EVar "actual") @?= ETApp (EVar "actual") (FObj "x")
+  , testCase "freshInNS can pass an occupied machine-sized suffix" $ do
+      let limit = toInteger (maxBound :: Int)
+          b = intSymbol "a" (limit - 1)
+          occupied = intSymbol "a" limit
+      snd (freshInNS b (S.fromList [b, occupied])) @?= intSymbol "a" (limit + 1)
   ]
 
 data Scoped = Leaf Sort | Bound Int | Abs Scoped | Fun Scoped Scoped | App Scoped Scoped
